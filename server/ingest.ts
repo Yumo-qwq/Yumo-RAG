@@ -29,8 +29,10 @@ export async function ingest() {
     );
   if (!chunks.length) throw new Error('资料内容为空；保留现有索引');
   const stored: StoredChunk[] = [];
-  for (let i = 0; i < chunks.length; i += 16) {
-    const batch = chunks.slice(i, i + 16);
+  // text-embedding-v4 accepts at most 10 inputs per request.
+  const batchSize = 10;
+  for (let i = 0; i < chunks.length; i += batchSize) {
+    const batch = chunks.slice(i, i + batchSize);
     const vectors = await embed(batch.map((chunk) => chunk.content));
     stored.push(...batch.map((chunk, j) => ({ ...chunk, vector: vectors[j]! })));
     console.log(`已向量化 ${stored.length}/${chunks.length} 个片段`);

@@ -17,6 +17,14 @@ colors:
   citation-background: "#e5ecdf"
   citation-text: "#2f5238"
   error: "#9a3026"
+  code-background: "#f7f8f4"
+  code-toolbar: "#eff1eb"
+  code-text: "#2d362f"
+  code-keyword: "#7c3987"
+  code-string: "#315c3c"
+  code-number: "#925b24"
+  code-comment: "#697363"
+  code-title: "#285b86"
 typography:
   display:
     fontFamily: "Noto Sans SC, sans-serif"
@@ -26,14 +34,14 @@ typography:
     letterSpacing: "-0.025em"
   headline:
     fontFamily: "Noto Sans SC, sans-serif"
-    fontSize: "19px"
+    fontSize: "17px"
     fontWeight: 600
     lineHeight: 1.65
   body:
     fontFamily: "Noto Sans SC, sans-serif"
     fontSize: "14px"
     fontWeight: 400
-    lineHeight: 2
+    lineHeight: 1.9
   label:
     fontFamily: "Noto Sans SC, sans-serif"
     fontSize: "12px"
@@ -60,8 +68,8 @@ components:
     textColor: "#ffffff"
     rounded: "{rounded.button}"
     padding: "7px"
-    height: "34px"
-    width: "34px"
+    height: "36px"
+    width: "36px"
   button-primary-hover:
     backgroundColor: "{colors.primary-hover}"
   button-ghost:
@@ -77,12 +85,11 @@ components:
     backgroundColor: "{colors.field}"
     textColor: "{colors.text}"
     rounded: "{rounded.composer}"
-    padding: "14px"
+    padding: "13px 14px 13px 17px"
   citation:
     backgroundColor: "{colors.citation-background}"
     textColor: "{colors.citation-text}"
     rounded: "{rounded.citation}"
-    typography: "{typography.label}"
     padding: "0 5px"
 ---
 
@@ -112,7 +119,7 @@ components:
 - **墨绿正文**（text）与**灰绿辅助字**（muted）：区分正文、说明和元数据。
 - **浅灰分隔线**（line）：定义栏位、资料行与检索记录层次。
 - field 与 field-border 定义输入区域；hover 用于轻量按钮反馈；disabled-background 与 disabled-text 表示不可用发送按钮。
-- error 用于错误说明，不作为装饰色。
+- error 用于错误说明，不作为装饰色。代码使用 code-background / code-toolbar / code-text；语法色 code-keyword、code-string、code-number、code-comment、code-title 仅用于代码含义区分。
 
 ## Typography
 
@@ -122,17 +129,17 @@ components:
 Noto Sans SC 通过 Google Fonts 的远程 CSS 加载，使用 `display=swap`；无网络或字体服务不可用时，界面使用系统 sans-serif。当前实现没有本地字体文件。
 
 ### Hierarchy
-- **Display**：欢迎标题使用 display token，移动端改为（24px）。
-- **Headline**：问答区主标题使用 headline token；栏标题（15px，600）。
-- **Title**：提问与来源标题（17px，600）。
-- **Body**：回答使用 body token；原文（13px，行高 2），说明和输入（13px）。
-- **Label**：辅助文字使用 label token；来源路径与检索说明（11px），输入提示（10px）。
+- **Display**：欢迎标题使用 display token，移动端改为（23px）。
+- **Headline**：问答区主标题使用 headline token，移动端（15px）；栏标题（15px，600）。
+- **Title**：Markdown 三级标题与来源标题（17px，600）。
+- **Body**：回答使用 body token；原文（13px，行高 1.9），说明（13px），输入（14px）。
+- **Label**：辅助文字使用 label token；来源路径、检索说明与桌面输入提示（11px），移动输入提示（10px）。
 
 ## Layout
 
-现有工作区为资料、问答、原文证据三栏。桌面列宽为（230px / minmax(350px, 1fr) / 320px），总宽上限（1800px）；顶部栏高（78px）。宽度至少（1600px）时侧栏增至（260px / 360px）。中央问答独立滚动，回答宽度上限（700px）。
+现有工作区为资料、问答、原文证据三栏。桌面列宽（220px / minmax(0, 1fr) / 310px），总宽上限（1800px）；顶部栏高（66px）。宽度至少（1600px）时侧栏增至（250px / 350px）。应用占满视口，各栏独立滚动，问答宽度上限（760px），输入区域固定在聊天栏底部。
 
-宽度不超过（1100px）时，资料与问答保留两列（190px / minmax(300px, 1fr)），证据移到整行下方。宽度不超过（640px）时改为纵向排列，资料横向滚动、问答随页面滚动，顶部栏高（65px）；资料说明和索引页脚隐藏。常用内边距（20–30px），靠细线与留白组织内容。
+宽度不超过（1100px）时保留资料与问答两列（200px / minmax(0, 1fr)），证据改为右侧模态抽屉（min(420px, 92vw)）。宽度不超过（640px）时资料与问答纵向排列，资料栏高上限（110px），问答仍独立滚动，顶部栏高（58px）；资料横向滚动，隐藏索引页脚与片段统计。常用内边距（20–30px），靠细线与留白组织内容。
 
 ## Elevation & Depth
 
@@ -146,19 +153,25 @@ Noto Sans SC 通过 Google Fonts 的远程 CSS 加载，使用 `display=swap`；
 
 ### Buttons
 
-发送按钮使用实心强调色与白色向上箭头；禁用状态使用灰绿底色。刷新为无边框文字按钮，示例问题为细边框矩形按钮。按钮背景过渡为（0.15s ease）；键盘焦点采用强调色描边（2px）与外偏移（4px）。
+发送按钮使用实心强调色与白色向上箭头，生成时替换为方形停止图标；禁用状态使用灰绿底色。刷新为无边框文字按钮，示例问题为细边框矩形按钮。按钮背景过渡为（0.15s ease）；键盘焦点采用强调色描边（2px）与外偏移（4px）。
 
 ### Inputs / Fields
 
-输入框为浅色面、细边框，容纳两行 textarea 与发送按钮。聚焦整个输入区域时显示强调色描边（2px，偏移 2px）。生成过程中禁用输入；错误文字位于输入框上方。Enter 发送、Shift + Enter 换行，中文输入法合成事件不触发发送。
+输入框为浅色面、细边框，单行 textarea 随内容增长至（160px）后内部滚动，最多（2000）字符。聚焦整个输入区域时显示强调色描边（2px，偏移 2px）。生成时仍可编辑下一条问题，停止按钮中断生成并保留已有内容。Enter 发送、Shift + Enter 换行，中文输入法合成事件不触发发送。
 
 ### Navigation
 
 顶部保留书本图标、Yumo RAG 品牌链接与本地知识库状态。品牌字号桌面（22px）、移动（20px）；移动端隐藏标语。
 
+### Messages & Markdown
+
+用户问题为右对齐浅绿气泡（圆角 14px 14px 3px 14px）；助手消息为开放阅读面，带 Yumo 标识。回答通过 SSE 按检索、生成、完成状态增量显示；停止保留部分内容，末轮可重试或重新生成，回答和代码均有复制反馈。新对话需二次确认清空；上下文取最近四轮已完成对话。用户上滚后暂停跟随，并提供“回到最新消息”。
+
+回答与来源通过 markdown-it 解析（关闭原始 HTML），再以 DOMPurify 清洗，支持标题、列表、表格、链接与代码；链接新窗口打开并设置 noopener noreferrer。围栏代码经 highlight.js 已知语言高亮，未知语言转义显示，带语言标签和复制按钮；代码、表格可横向滚动。正文（14px，行高 1.9），代码（12px，行高 1.8），移动代码（11px）。
+
 ### Citation & Evidence
 
-引用编号映射到当前回答返回的 evidence；点击后证据栏展示来源、行号与索引时保存的原文快照。检索记录默认折叠；分数明确标为余弦相似度。没有选中证据时展示简短说明。回答与来源内容保持文本呈现，不渲染不可信 HTML。
+只有正文文本中属于本轮 evidence 的编号才转为引用按钮；代码、URL 与 Markdown 链接保持原样，避免把数组下标变成引用。引用点击展示来源、行号与索引快照；检索记录默认折叠，分数标为余弦相似度。窄屏证据抽屉具有 dialog / aria-modal，打开时其余区域 inert、焦点进入并限制在抽屉内，支持 Escape、遮罩及关闭按钮，关闭后焦点返回触发处。
 
 ## Do's and Don'ts
 

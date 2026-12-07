@@ -1,14 +1,28 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
-import type { ChatResult, Evidence, LibraryStatus } from '../../shared/types';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { Evidence, LibraryStatus } from '../../shared/types';
+import MarkdownContent from './MarkdownContent.vue';
+import { useChat, type Turn } from './useChat';
 
 const library = ref<LibraryStatus | null>(null);
 const error = ref('');
 const question = ref('');
-const busy = ref(false);
 const active = ref<Evidence | null>(null);
-const messages = ref<{ question: string; result: ChatResult }[]>([]);
 const conversation = ref<HTMLElement>();
+const input = ref<HTMLTextAreaElement>();
+const evidencePanel = ref<HTMLElement>();
+const evidenceOpen = ref(false);
+const narrow = ref(window.innerWidth <= 1100);
+function resized() {
+  const next = window.innerWidth <= 1100;
+  if (next !== narrow.value) evidenceOpen.value = false;
+  narrow.value = next;
+}
+let citationTrigger: HTMLElement | null = null;
+const follow = ref(true);
+const copyNotice = ref('');
+const confirmClear = ref(false);
+const { turns, busy, latest, send, stop, clear } = useChat();
 const ready = computed(
   () =>
     !!library.value?.chunkCount &&
@@ -16,62 +30,157 @@ const ready = computed(
     library.value.embeddingConfigured &&
     library.value.indexCompatible,
 );
-const examples = ['TLB 未命中一定会发生缺页吗？', '这份笔记约定的复习顺序是什么？'];
-
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, options);
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || '请求失败');
-  return payload;
-}
+const examples = ['这份资料主要介绍了什么？', '请整理资料中的关键配置，并给出示例。'];
 async function refresh() {
   error.value = '';
   try {
-    library.value = await request<LibraryStatus>('/api/library');
+    const response = await fetch('/api/library');
+    if (!response.ok) throw new Error();
+    library.value = await response.json();
   } catch {
-    error.value = '后端连接失败，请确认 npm run dev 已启动。';
+    error.value = '后端连接失败，请确认 npm run dev 已启动，然后刷新资料。';
   }
 }
 async function ask(text = question.value) {
   if (!text.trim() || busy.value || !ready.value) return;
-  busy.value = true;
-  error.value = '';
-  try {
-    const result = await request<ChatResult>('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: text }),
-    });
-    messages.value.push({ question: text, result });
-    active.value = result.evidence[0] ?? null;
-    question.value = '';
-    await nextTick();
-    conversation.value?.scrollTo({ top: conversation.value.scrollHeight, behavior: 'smooth' });
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '请求失败，请稍后重试';
-  } finally {
-    busy.value = false;
-  }
-}
-function pieces(answer: string) {
-  return answer.split(/(\[\d+\])/g).filter(Boolean);
+  question.value = '';
+  follow.value = true;
+  confirmClear.value = false;
+  void send(text);
+  await nextTick();
+  resize();
+  input.value?.focus();
 }
 function onEnter(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return;
+  if (event.isComposing || event.keyCode === 229 || event.shiftKey) return;
   event.preventDefault();
-  void ask();
+  if (!busy.value) void ask();
 }
-function findEvidence(piece: string, result: ChatResult) {
-  return /^\[\d+\]$/.test(piece)
-    ? result.evidence.find((e) => e.citation === Number(piece.slice(1, -1)))
-    : undefined;
+function resize() {
+  const el = input.value;
+  if (el) {
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+  }
 }
-onMounted(refresh);
+function trackScroll() {
+  const el = conversation.value;
+  if (el) follow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+}
+async function toBottom() {
+  await nextTick();
+  conversation.value?.scrollTo({ top: conversation.value.scrollHeight, behavior: 'instant' });
+  follow.value = true;
+}
+async function showEvidence(evidence: Evidence | undefined) {
+  if (!evidence) return;
+  citationTrigger = document.activeElement as HTMLElement;
+  active.value = evidence;
+  evidenceOpen.value = true;
+  await nextTick();
+  if (window.innerWidth <= 1100) evidencePanel.value?.focus();
+}
+function closeEvidence() {
+  evidenceOpen.value = false;
+  citationTrigger?.focus();
+}
+async function toggleEvidence() {
+  if (evidenceOpen.value) {
+    closeEvidence();
+    return;
+  }
+  citationTrigger = document.activeElement as HTMLElement;
+  evidenceOpen.value = true;
+  await nextTick();
+  evidencePanel.value?.focus();
+}
+function evidenceKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeEvidence();
+    return;
+  }
+  if (event.key !== 'Tab' || !narrow.value || !evidenceOpen.value) return;
+  const elements = [
+    ...(evidencePanel.value?.querySelectorAll<HTMLElement>(
+      'button, a[href], input:not([disabled]), [tabindex="0"]',
+    ) ?? []),
+  ];
+  const first = elements[0],
+    last = elements.at(-1);
+  if (!first || !last) {
+    event.preventDefault();
+    return;
+  }
+  if (
+    event.shiftKey &&
+    (document.activeElement === first || document.activeElement === evidencePanel.value)
+  ) {
+    event.preventDefault();
+    last.focus();
+  } else if (
+    !event.shiftKey &&
+    (document.activeElement === last || document.activeElement === evidencePanel.value)
+  ) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+function selectCitation(turn: Turn, number: number) {
+  void showEvidence(turn.result.evidence.find((e) => e.citation === number));
+}
+function retry() {
+  if (latest.value) {
+    follow.value = true;
+    void send(latest.value.question, true);
+  }
+}
+async function copyAnswer(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    copyNotice.value = '回答已复制';
+  } catch {
+    copyNotice.value = '复制失败，请手动选择文本复制';
+  }
+  setTimeout(() => {
+    copyNotice.value = '';
+  }, 2000);
+}
+function newConversation() {
+  if (turns.value.length && !confirmClear.value) {
+    confirmClear.value = true;
+    return;
+  }
+  clear();
+  active.value = null;
+  evidenceOpen.value = false;
+  confirmClear.value = false;
+  input.value?.focus();
+}
+watch(
+  () => turns.value.map((t) => t.result.answer + t.state).join(''),
+  () => {
+    if (follow.value) void toBottom();
+  },
+);
+watch(
+  () => latest.value?.result.evidence,
+  (evidence) => {
+    if (evidence?.length) active.value = evidence[0] ?? null;
+  },
+);
+onMounted(() => {
+  void refresh();
+  window.addEventListener('resize', resized);
+});
+onUnmounted(() => {
+  stop();
+  window.removeEventListener('resize', resized);
+});
 </script>
 
 <template>
   <div class="app-shell">
-    <header class="app-header">
+    <header class="app-header" :inert="narrow && evidenceOpen">
       <a class="brand" href="/" aria-label="Yumo RAG 首页"
         ><svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
           <path d="M5 5h9v22H5zM18 5h9v22h-9z" stroke="currentColor" stroke-width="1.5" />
@@ -83,7 +192,7 @@ onMounted(refresh);
     </header>
 
     <main class="workspace">
-      <aside class="library-panel" aria-labelledby="library-title">
+      <aside class="library-panel" aria-labelledby="library-title" :inert="narrow && evidenceOpen">
         <div class="panel-heading">
           <h2 id="library-title">资料</h2>
           <button class="text-button" @click="refresh">刷新</button>
@@ -101,8 +210,9 @@ onMounted(refresh);
               />
             </svg>
             <div>
-              <span class="document-name">{{ doc.source }}</span
-              ><span class="muted small">{{ doc.chunks }} 个片段</span>
+              <span class="document-name">{{ doc.source }}</span><span class="muted small"
+                >{{ doc.chunks }} 个片段</span
+              >
             </div>
           </li>
         </ul>
@@ -120,13 +230,32 @@ onMounted(refresh);
         </div>
       </aside>
 
-      <section class="chat-panel" aria-labelledby="chat-title">
+      <section class="chat-panel" aria-labelledby="chat-title" :inert="narrow && evidenceOpen">
         <div class="panel-heading chat-heading">
-          <h1 id="chat-title">与笔记对话</h1>
-          <span class="muted small">依据原文，保留出处</span>
+          <div>
+            <h1 id="chat-title">与笔记对话</h1>
+            <span class="muted small">{{
+              turns.length ? `${turns.length} 轮对话 · 引用可回到原文` : '基于本地资料的问答'
+            }}</span>
+          </div>
+          <div class="chat-header-actions">
+            <button class="text-button evidence-toggle" @click="toggleEvidence">查看证据</button>
+            <button class="text-button" :disabled="busy || !turns.length" @click="newConversation">
+              {{ confirmClear ? '确认清空' : '新对话' }}
+            </button>
+            <button v-if="confirmClear" class="text-button" @click="confirmClear = false">
+              取消
+            </button>
+          </div>
         </div>
-        <div ref="conversation" class="conversation" aria-live="polite" :aria-busy="busy">
-          <div v-if="!messages.length" class="welcome">
+        <div
+          ref="conversation"
+          class="conversation"
+          role="log"
+          aria-label="对话记录"
+          @scroll="trackScroll"
+        >
+          <div v-if="!turns.length" class="welcome">
             <div class="book-mark" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none">
                 <path
@@ -137,16 +266,19 @@ onMounted(refresh);
               </svg>
             </div>
             <h2>答案，从你的笔记里来。</h2>
-            <p>提出一个问题，查看回答，沿着引用回到原文。</p>
+            <p>从一个问题开始，继续追问，沿着引用核对原文。</p>
             <div v-if="ready" class="suggestions">
               <button v-for="example in examples" :key="example" @click="ask(example)">
-                {{ example }}<span aria-hidden="true">↗</span>
+                {{ example
+                }}<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" stroke-width="1.5" />
+                </svg>
               </button>
             </div>
             <div v-else class="setup-guide">
               <h3>准备本地知识库</h3>
               <ol>
-                <li>复制 <code>.env.example</code> 为 <code>.env</code>，填写模型配置。</li>
+                <li>在 <code>.env</code> 填写模型配置。</li>
                 <li>将笔记放入 <code>knowledge/</code>，执行 <code>npm run index</code>。</li>
                 <li>点击资料栏的“刷新”，开始提问。</li>
               </ol>
@@ -155,67 +287,119 @@ onMounted(refresh);
               </p>
             </div>
           </div>
-          <article v-for="(message, i) in messages" :key="i" class="exchange">
-            <h2 class="question">{{ message.question }}</h2>
-            <div class="answer">
-              <template v-for="(piece, j) in pieces(message.result.answer)" :key="j"
-                ><button
-                  v-if="findEvidence(piece, message.result)"
-                  class="citation"
-                  :aria-label="`查看原文引用 ${piece}`"
-                  @click="active = findEvidence(piece, message.result)!"
-                >
-                  {{ piece }}</button
-                ><span v-else>{{ piece }}</span></template
-              >
+          <article v-for="(turn, i) in turns" :key="turn.id" class="exchange">
+            <div class="user-message">
+              <span class="sr-only">你：</span>
+              <p>{{ turn.question }}</p>
             </div>
-            <details class="trace">
-              <summary>
-                查看检索记录 · {{ message.result.evidence.length }} 个片段 ·
-                {{ message.result.trace.totalMs }} ms
-              </summary>
-              <p>
-                检索（含问题向量化）{{ message.result.trace.retrievalMs }} ms · 候选
-                {{ message.result.trace.candidates }} 个片段
-              </p>
-              <p>
-                Embedding：{{ message.result.trace.embeddingModel }}<br />回答模型：{{
-                  message.result.trace.chatModel
-                }}
-              </p>
-              <button
-                v-for="item in message.result.evidence"
-                :key="item.id"
-                class="trace-item"
-                @click="active = item"
+            <div class="assistant-message">
+              <div class="assistant-label">
+                <span class="assistant-symbol" aria-hidden="true">Y</span><span>Yumo</span
+                ><span v-if="turn.state === 'generating'" class="generation-label">正在回答</span>
+              </div>
+              <MarkdownContent
+                v-if="turn.result.answer"
+                :content="turn.result.answer"
+                :citations="turn.result.evidence.map((e) => e.citation)"
+                @citation="selectCitation(turn, $event)"
+              />
+              <p
+                v-if="
+                  turn.state === 'retrieving' ||
+                  (turn.state === 'generating' && !turn.result.answer)
+                "
+                class="pending"
+                role="status"
               >
-                <span>[{{ item.citation }}] {{ item.heading }}</span
-                ><code>{{ item.score.toFixed(3) }}</code>
-              </button>
-              <p>分数为余弦相似度，供检查检索结果。</p>
-            </details>
+                <span class="pending-dot"></span
+                >{{ turn.state === 'retrieving' ? '正在检索资料…' : '资料已找到，正在生成回答…' }}
+              </p>
+              <p v-if="turn.state === 'cancelled'" class="muted small">
+                已停止生成{{ turn.result.answer ? '，已保留生成的内容。' : '。' }}
+              </p>
+              <p v-if="turn.state === 'error'" class="error-text" role="alert">{{ turn.error }}</p>
+              <div
+                v-if="!['retrieving', 'generating'].includes(turn.state)"
+                class="message-actions"
+              >
+                <button
+                  v-if="turn.result.answer"
+                  class="text-button"
+                  @click="copyAnswer(turn.result.answer)"
+                >
+                  复制回答
+                </button>
+                <button
+                  v-if="i === turns.length - 1"
+                  class="text-button"
+                  :disabled="busy"
+                  @click="retry"
+                >
+                  {{ turn.state === 'done' ? '重新生成' : '重试' }}
+                </button>
+                <span v-if="turn.state === 'done'" class="muted small"
+                  >{{ (turn.result.trace.totalMs / 1000).toFixed(1) }} 秒</span
+                >
+              </div>
+              <details v-if="turn.result.evidence.length" class="trace">
+                <summary>{{ turn.result.evidence.length }} 处参考资料 · 查看检索记录</summary>
+                <p>
+                  检索 {{ turn.result.trace.retrievalMs }} ms（含问题向量化）· 候选
+                  {{ turn.result.trace.candidates }} 个片段
+                </p>
+                <p>
+                  Embedding：{{ turn.result.trace.embeddingModel }}<br />回答模型：{{
+                    turn.result.trace.chatModel
+                  }}
+                </p>
+                <button
+                  v-for="item in turn.result.evidence"
+                  :key="item.id"
+                  class="trace-item"
+                  @click="showEvidence(item)"
+                >
+                  <span>[{{ item.citation }}] {{ item.heading }}</span
+                  ><code>{{ item.score.toFixed(3) }}</code>
+                </button>
+                <p>分数为余弦相似度，供检查检索结果。</p>
+              </details>
+            </div>
           </article>
-          <p v-if="busy" class="pending" role="status">正在检索笔记并生成回答…</p>
         </div>
         <div class="composer-area">
+          <button v-if="!follow && turns.length" class="jump-bottom" @click="toBottom">
+            回到最新消息
+          </button>
           <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+          <span class="copy-notice" role="status">{{ copyNotice }}</span>
           <form class="composer" @submit.prevent="ask()">
-            <label class="sr-only" for="question">你的问题</label
-            ><textarea
+            <label class="sr-only" for="question">你的问题</label>
+            <textarea
               id="question"
+              ref="input"
               v-model="question"
-              rows="2"
+              rows="1"
               maxlength="2000"
-              :disabled="busy"
               :placeholder="
-                ready ? '关于这些笔记，你想了解什么？' : '完成模型配置并建立索引后，即可提问'
+                ready
+                  ? turns.length
+                    ? '继续追问，或提出新的问题…'
+                    : '关于这些资料，你想了解什么？'
+                  : '完成模型配置并建立索引后，即可提问'
               "
+              @input="resize"
               @keydown.enter.exact="onEnter"
-            ></textarea
-            ><button
+            ></textarea>
+            <button v-if="busy" class="send stop" type="button" aria-label="停止生成" @click="stop">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" />
+              </svg>
+            </button>
+            <button
+              v-else
               class="send"
               type="submit"
-              :disabled="busy || !ready || !question.trim()"
+              :disabled="!ready || !question.trim()"
               aria-label="发送问题"
             >
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -223,13 +407,30 @@ onMounted(refresh);
               </svg>
             </button>
           </form>
-          <p class="composer-hint">Enter 发送 · Shift + Enter 换行 · 回答请结合引用核对</p>
+          <div class="composer-hint">
+            <span>Enter 发送 · Shift + Enter 换行</span><span>{{ question.length }}/2000</span>
+          </div>
         </div>
       </section>
-
-      <aside class="evidence-panel" aria-labelledby="evidence-title">
+      <button
+        v-if="evidenceOpen"
+        class="evidence-backdrop"
+        aria-label="关闭原文证据"
+        @click="closeEvidence"
+      ></button>
+      <aside
+        ref="evidencePanel"
+        class="evidence-panel"
+        :class="{ open: evidenceOpen }"
+        :role="narrow ? 'dialog' : 'complementary'"
+        :aria-modal="narrow && evidenceOpen ? true : undefined"
+        @keydown="evidenceKey"
+        tabindex="-1"
+        aria-labelledby="evidence-title"
+      >
         <div class="panel-heading">
           <h2 id="evidence-title">原文证据</h2>
+          <button class="text-button evidence-close" @click="closeEvidence">关闭证据</button>
           <span v-if="active" class="source-number">[{{ active.citation }}]</span>
         </div>
         <template v-if="active"
@@ -239,7 +440,7 @@ onMounted(refresh);
             <span>L{{ active.startLine }}–{{ active.endLine }}</span
             ><span>相似度 {{ active.score.toFixed(3) }}</span>
           </div>
-          <blockquote class="source-text">{{ active.content }}</blockquote>
+          <div class="source-text"><MarkdownContent :content="active.content" /></div>
           <p class="muted small">
             此处展示建立索引时保存的原文快照。修改文件后请重新索引。
           </p></template

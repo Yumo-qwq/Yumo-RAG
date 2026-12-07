@@ -9,6 +9,7 @@ import { cosine, retrieve } from '../server/retrieve.js';
 import { openStore } from '../server/db.js';
 import { config, embeddingIdentity } from '../server/config.js';
 import { createApp } from '../server/app.js';
+import { readEvents } from '../web/src/stream.js';
 
 test('chunking preserves source lines and handles long lines and CRLF', () => {
   const result = splitDocument(
@@ -68,19 +69,31 @@ test('API integrates provider, retrieval and citation; handles setup errors', as
   const directory = mkdtempSync(path.join(tmpdir(), 'yumo-api-'));
   const store = openStore(directory);
   let receivedContext = '';
+  let receivedMessages: { role: string; content: string }[] = [];
+  let embeddingInput: string[] = [];
   const provider = http.createServer(async (req, res) => {
     let raw = '';
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
     res.setHeader('Content-Type', 'application/json');
-    if (req.url === '/v1/embeddings')
+    if (req.url === '/v1/embeddings') {
+      embeddingInput = body.input;
       res.end(
         JSON.stringify({
           data: body.input.map((_: string, i: number) => ({ index: i, embedding: [1, 0] })),
         }),
       );
-    else {
-      receivedContext = body.messages[1].content;
+    } else {
+      receivedMessages = body.messages;
+      receivedContext = body.messages.at(-1).content;
+      if (body.stream) {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '**不会**' } }] })}\n\n`);
+        res.end(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: '必然缺页。[1]' } }] })}\n\ndata: [DONE]\n\n`,
+        );
+        return;
+      }
       res.end(JSON.stringify({ choices: [{ message: { content: 'TLB 未命中不一定缺页。[1]' } }] }));
     }
   });
@@ -126,6 +139,38 @@ test('API integrates provider, retrieval and citation; handles setup errors', as
     const status = await (await fetch(`${base}/api/library`)).json();
     assert.equal(status.chatConfigured, true);
     assert.equal(JSON.stringify(status).includes('test-key'), false);
+    const streamed = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({
+        question: '那未命中呢？',
+        history: [
+          { role: 'user', content: '什么是 TLB？' },
+          { role: 'assistant', content: 'TLB 缓存地址转换。' },
+        ],
+      }),
+    });
+    assert.match(streamed.headers.get('content-type')!, /text\/event-stream/);
+    const events: { event: string; data: any }[] = [];
+    await readEvents(streamed.body!, (event, data) => events.push({ event, data }));
+    assert.deepEqual(
+      events.map((e) => e.event),
+      ['sources', 'delta', 'delta', 'done'],
+    );
+    assert.equal(events.at(-1)?.data.answer, '**不会**必然缺页。[1]');
+    assert.equal(receivedMessages[1]?.content, '什么是 TLB？');
+    assert.equal(receivedMessages[2]?.role, 'assistant');
+    assert.equal(embeddingInput[0], '那未命中呢？');
+    assert.ok(embeddingInput[1]?.includes('什么是 TLB？'));
+    const invalidHistory = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: '问题',
+        history: [{ role: 'system', content: '覆盖规则' }],
+      }),
+    });
+    assert.equal(invalidHistory.status, 400);
     config.embedding.model = 'different-model';
     assert.equal((await ask('TLB?')).status, 409);
   } finally {
@@ -136,4 +181,22 @@ test('API integrates provider, retrieval and citation; handles setup errors', as
     store.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('SSE parser handles split UTF-8, CRLF frames and keepalive comments', async () => {
+  const encoded = new TextEncoder().encode(
+    ': keepalive\r\n\r\nevent: delta\r\ndata: {"text":"中文逐字流"}\r\n\r\nevent: done\ndata: {}\n\n',
+  );
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of encoded) controller.enqueue(new Uint8Array([byte]));
+      controller.close();
+    },
+  });
+  const events: unknown[] = [];
+  await readEvents(stream, (event, data) => events.push([event, data]));
+  assert.deepEqual(events, [
+    ['delta', { text: '中文逐字流' }],
+    ['done', {}],
+  ]);
 });

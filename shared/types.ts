@@ -14,6 +14,14 @@ export interface DocumentInfo {
   source: string;
   chunks: number;
 }
+export interface HistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+export interface ChatSources {
+  evidence: Evidence[];
+  trace: ChatResult['trace'];
+}
 export interface ChatResult {
   answer: string;
   evidence: Evidence[];
