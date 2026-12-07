@@ -1,0 +1,14 @@
+node_modules/
+dist/
+web/dist/
+.env
+.env.*
+!.env.example
+data/*
+!data/.gitkeep
+knowledge/*
+!knowledge/examples/
+work/
+.impeccable/
+*.log
+.DS_Store
