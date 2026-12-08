@@ -7,7 +7,7 @@ web/dist/
 data/*
 !data/.gitkeep
 knowledge/*
-!knowledge/examples/
+!knowledge/.gitkeep
 work/
 .impeccable/
 *.log

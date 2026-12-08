@@ -1,16 +1,39 @@
 import OpenAI from 'openai';
 import { config } from './config.js';
 import type { HistoryMessage } from '../shared/types.js';
+import { HttpError } from './errors.js';
+
+type ModelSettings = { baseURL: string; apiKey: string };
+const clients = new Map<string, OpenAI>();
+function clientFor(settings: ModelSettings) {
+  const identity = JSON.stringify([settings.baseURL, settings.apiKey]);
+  let client = clients.get(identity);
+  if (!client) {
+    client = new OpenAI({
+      apiKey: settings.apiKey,
+      baseURL: settings.baseURL,
+      timeout: 60_000,
+      maxRetries: 1,
+    });
+    clients.set(identity, client);
+  }
+  return client;
+}
+
+function chatOptions(question: string, context: string, history: HistoryMessage[]) {
+  if (!config.chat.apiKey) throw new HttpError(400, '请在 .env 配置 CHAT_API_KEY');
+  const deepseek = new URL(config.chat.baseURL).hostname === 'api.deepseek.com';
+  return {
+    model: config.chat.model,
+    messages: chatMessages(question, context, history),
+    ...(deepseek ? { thinking: { type: config.chat.thinking ? 'enabled' : 'disabled' } } : {}),
+  };
+}
 
 export async function embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
   if (!config.embedding.apiKey || !config.embedding.model)
-    throw new Error('请在 .env 配置 EMBEDDING_API_KEY 和 EMBEDDING_MODEL');
-  const client = new OpenAI({
-    apiKey: config.embedding.apiKey,
-    baseURL: config.embedding.baseURL,
-    timeout: 60_000,
-    maxRetries: 1,
-  });
+    throw new HttpError(400, '请在 .env 配置 EMBEDDING_API_KEY 和 EMBEDDING_MODEL');
+  const client = clientFor(config.embedding);
   const result = await client.embeddings.create(
     {
       model: config.embedding.model,
@@ -28,19 +51,9 @@ export async function embed(texts: string[], signal?: AbortSignal): Promise<numb
       (v) => v.length !== dim || v.some((n) => !Number.isFinite(n)) || !v.some((n) => n !== 0),
     )
   ) {
-    throw new Error('Embedding 接口返回了无效向量');
+    throw new HttpError(502, 'Embedding 接口返回了无效向量');
   }
   return vectors;
-}
-function chatClient() {
-  if (!config.chat.apiKey || !config.chat.model)
-    throw new Error('请在 .env 配置 CHAT_API_KEY 和 CHAT_MODEL');
-  return new OpenAI({
-    apiKey: config.chat.apiKey,
-    baseURL: config.chat.baseURL,
-    timeout: 60_000,
-    maxRetries: 1,
-  });
 }
 function chatMessages(question: string, context: string, history: HistoryMessage[]) {
   return [
@@ -62,15 +75,10 @@ export async function complete(
   history: HistoryMessage[] = [],
   signal?: AbortSignal,
 ): Promise<string> {
-  const result = await chatClient().chat.completions.create(
-    {
-      model: config.chat.model,
-      messages: chatMessages(question, context, history),
-    },
-    { signal },
-  );
+  const options = chatOptions(question, context, history);
+  const result = await clientFor(config.chat).chat.completions.create(options, { signal });
   const answer = result.choices[0]?.message.content;
-  if (!answer) throw new Error('模型没有返回文本答案');
+  if (!answer) throw new HttpError(502, '模型没有返回文本答案');
   return answer;
 }
 export async function* streamAnswer(
@@ -79,10 +87,10 @@ export async function* streamAnswer(
   history: HistoryMessage[],
   signal: AbortSignal,
 ) {
-  const stream = await chatClient().chat.completions.create(
+  const options = chatOptions(question, context, history);
+  const stream = await clientFor(config.chat).chat.completions.create(
     {
-      model: config.chat.model,
-      messages: chatMessages(question, context, history),
+      ...options,
       stream: true,
     },
     { signal },

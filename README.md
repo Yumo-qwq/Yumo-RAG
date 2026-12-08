@@ -1,93 +1,100 @@
 # Yumo-RAG
 
-一个从本地课程笔记出发的轻量 RAG 问答项目。读取 Markdown / TXT，通过模型 API 回答，并把引用、原文片段和检索记录放在同一个页面。
+基于 **Qwen Text Embedding + DeepSeek Flash** 的本地知识库问答项目。读取本地 Markdown/TXT，用 Vue 页面进行多轮对话，并通过引用查看原文证据。
 
-当前是可继续开发的本地 MVP：单用户、手动入库、SQLite 存储、余弦相似度检索。对话支持流式回答、最近四轮上下文、停止生成与失败重试。
+技术栈：Vue 3 · TypeScript · Vite · Express · SQLite。支持 Markdown、代码高亮与复制、SSE 流式回答、停止生成、重试和检索记录。
 
-回答支持 Markdown 标题、列表、表格、任务列表、引用、链接、图片、行内代码与代码高亮。回答和原文都通过 Markdown 解析及 HTML 清洗后显示；代码中的引用编号保持原样。点击正文引用可查看对应原文，窄屏使用可关闭的证据抽屉。
+## 本地运行
 
-## 快速开始
-
-需要 Node.js **20.19+（20.x）或 22/24**；当前锁定的 SQLite 原生模块支持这些版本。项目以 Windows PowerShell 为开发环境，也可使用 Linux/macOS。
+需要 Node.js 20.19+（20.x）、22.12+（22.x）或 24.x。以下为 PowerShell 命令：
 
 ```powershell
 npm ci
 Copy-Item .env.example .env
 ```
 
-填写 `.env` 中的 `CHAT_BASE_URL`、`CHAT_API_KEY`、`CHAT_MODEL`，以及对应的 `EMBEDDING_*`。接口必须兼容 OpenAI Chat Completions / Embeddings；聊天和向量模型可使用不同供应商。Base URL 按供应商文档填写完整前缀。
+编辑 `.env`：
 
-将个人笔记放进 `knowledge/`，或者直接用自写的 `knowledge/examples/` 示例：
+```dotenv
+CHAT_BASE_URL=https://api.deepseek.com
+CHAT_API_KEY=你的DeepSeek密钥
+CHAT_MODEL=deepseek-flash
+CHAT_THINKING=false
+
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+EMBEDDING_API_KEY=你的百炼密钥
+EMBEDDING_MODEL=qwen3.7-text-embedding
+EMBEDDING_BATCH_SIZE=10
+```
+
+- `deepseek-flash` 是 DeepSeek 当前推荐的接口 ID。`deepseek-v4-flash` 为兼容别名，实际模型由供应商更新：[官方说明](https://api-docs.deepseek.com/quick_start/pricing/)。
+- `CHAT_THINKING` 只对 DeepSeek 官方接口生效，默认关闭思考模式以用于笔记问答；设为 `true` 可开启。界面仅展示最终回答文本：[思考模式接口](https://api-docs.deepseek.com/guides/thinking_mode/)。
+- Embedding 使用百炼北京地域。可以将默认 Base URL 替换为控制台提供的业务空间专属地址；Key 与地域需要一致。`qwen3.7-text-embedding` 单次最多 20 条输入；默认每批 10 条，也兼容 `text-embedding-v4`：[官方接口](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai/)。
+- 聊天与向量服务各使用自己的密钥。代码使用 OpenAI 兼容 SDK，无需 OpenAI 账号。
+
+将自己的 `.md`/`.txt` 放进 `knowledge/`。首次试用也可以复制公开示例：
 
 ```powershell
+Copy-Item examples/notes.md knowledge/
 npm run index
 npm run dev
 ```
 
-访问 **http://127.0.0.1:5173**。后端监听 `127.0.0.1:3000`，开发代理在 Vite 配置中；如果修改后端端口，也要同步修改该代理。
+访问 **http://127.0.0.1:5173**，默认 API 端口为 3000。修改 `.env` 的 `PORT` 后，Vite 开发代理会读取同一个值。修改配置后重启开发服务。
 
-修改资料后再次执行 `npm run index`，然后在页面点击“刷新”。首次运行没有配置 key 时，页面会展示准备步骤，API 不会伪造答案。
+修改资料后重跑 `npm run index`，然后点击页面“刷新”。更换 Embedding 模型或接口地址后必须重建索引。
 
-## 运行与检查
-
-| 命令                | 用途                                                      |
-| ------------------- | --------------------------------------------------------- |
-| `npm run dev`       | 同时启动 Vite 和 Express，支持代码热更新                  |
-| `npm run index`     | 扫描本地目录，全量重建片段与向量索引                      |
-| `npm run typecheck` | 后端与 Vue 类型检查                                       |
-| `npm test`          | 分段、检索、事务持久化、API 集成测试                      |
-| `npm run build`     | 类型检查并编译前后端                                      |
-| `npm start`         | 用 Node.js 启动构建产物，同时提供 Web 页面；访问端口 3000 |
-
-## 架构
+## RAG 流程与代码
 
 ```text
-knowledge/**/*.md,*.txt
-    → ingest.ts → chunk.ts → Embedding API → data/knowledge.db
-
-Vue 页面 → POST /api/chat
-    → 问题向量化 → retrieve.ts → Top-K 原文
-    → Chat API → 答案 + evidence + trace → 点击引用查看原文
+入库：本地文件 → 分块 → Qwen Embedding → SQLite
+问答：问题与历史 → 向量检索 Top-K → 参考资料 → DeepSeek → SSE → Markdown 与引用
 ```
 
-```text
-web/                  Vue 三栏界面：资料 / 问答 / 证据
-server/
-  config.ts           环境配置，区分聊天与向量模型
-  chunk.ts            段落/标题切分、来源行号
-  ingest.ts           递归读取资料，分批向量化，原子替换索引
-  db.ts               SQLite 片段和索引元数据
-  provider.ts         OpenAI 兼容模型接口
-  retrieve.ts         遍历余弦相似度与 Top-K
-  app.ts              Express API 和静态资源
-  index.ts            服务入口与关闭连接
-shared/types.ts       前后端响应类型
-tests/                无需真实密钥的确定性测试
-```
+| 文件                  | 职责                                 |
+| --------------------- | ------------------------------------ |
+| `server/config.ts`    | 模型、目录、端口与检索参数           |
+| `server/chunk.ts`     | 文本分块及来源行号                   |
+| `server/ingest.ts`    | 递归扫描、分批向量化、事务替换索引   |
+| `server/db.ts`        | SQLite 片段、向量与索引元数据        |
+| `server/retrieve.ts`  | 余弦相似度、多路查询合并与 Top-K     |
+| `server/rag.ts`       | 检索查询、上下文与 trace 组装        |
+| `server/provider.ts`  | 复用模型客户端、向量化与生成         |
+| `server/stream.ts`    | SSE 事件、心跳、取消与错误处理       |
+| `server/app.ts`       | HTTP 请求校验、API 路由与静态页面    |
+| `server/errors.ts`    | 对外错误类型与上游错误脱敏           |
+| `web/src/useChat.ts`  | 对话状态、最近四轮上下文、停止与重试 |
+| `web/src/stream.ts`   | 浏览器 SSE 解析                      |
+| `web/src/markdown.ts` | Markdown、高亮、引用按钮与 HTML 清洗 |
+| `shared/types.ts`     | 前后端共用的接口类型                 |
 
-### API
+追问同时检索当前问题和附带近期用户问题的查询；每个片段取各路较高的余弦分数，再去重排序。片段保存文件、章节和行号，引用展示的是入库时的原文快照。
+
+## 命令
+
+| 命令                | 用途                                          |
+| ------------------- | --------------------------------------------- |
+| `npm run dev`       | 同时启动前后端热更新                          |
+| `npm run index`     | 全量建立知识索引                              |
+| `npm run typecheck` | 后端与 Vue 类型检查                           |
+| `npm test`          | 核心回归检查，无需真实密钥                    |
+| `npm run build`     | 类型检查并编译前后端                          |
+| `npm start`         | Node.js 提供构建后的页面和 API，默认端口 3000 |
+
+CI 在推送与 PR 时运行核心测试和构建。临时浏览器/真实 API 联调脚本不作为项目依赖保留。
+
+## 接口
 
 - `GET /api/health`：存活状态。
-- `GET /api/library`：已索引资料、片段数量、索引时间与配置就绪状态。
-- `POST /api/chat`：`{ "question": "TLB 未命中一定会缺页吗？", "history": [] }`，默认返回 `answer`、`evidence[]` 和 `trace`。`history` 可选，元素为 `{ role: "user" | "assistant", content: string }`，最多 12 条、每条 6000 字符；前端发送最近四轮完成的对话。
-- 请求带 `Accept: text/event-stream` 时按 SSE 返回 `sources`（本轮证据）、`delta`（回答文本）、`done`（完整结果）或 `error`。停止生成会中止客户端连接并取消上游模型请求。
+- `GET /api/library`：索引资料、数量、时间与配置就绪状态。
+- `POST /api/chat`：`{ "question": "问题", "history": [] }`，默认返回 `answer`、`evidence`、`trace`。历史只接受 user/assistant，最多 12 条，每条最多 6000 字符。
+- 带 `Accept: text/event-stream` 时返回 `sources`、`delta`、`done` 或 `error` 事件。关闭连接会取消上游请求。
 
-`evidence` 包括来源文件、章节、行号、文本、相似度和引用编号。原文是**入库时的快照**。只有模型输出且能映射到返回片段的引用编号才会成为可点击按钮。编号映射不代表系统自动验证了该陈述正确。
+## 当前范围
 
-## 当前边界
-
-- 应用、原始文件、索引在本机。建立索引会将资料文本发送给 Embedding 服务；问答会将问题与检索片段发送给模型服务。
-- `knowledge/` 下的个人文件、`.env` 和 `data/` 默认被 Git 忽略；只跟踪 `knowledge/examples/` 的公开示例。不要将个人资料放进 examples。
-- 检索是 `O(Nd)` 的遍历实现，适合小规模低并发试验；需要用实际资料测量延迟。
-- 当前按字符切分（上限 700），没有 tokenizer、重叠窗口、混合检索或重排。供应商 token 限额仍需确认。
-- 索引通过 SQLite 事务整体替换；向量化失败不会删除旧索引。重跑会重新调用所有片段的 Embedding。
-- 更换 Embedding URL 或模型名需要重建索引；同名模型在供应商侧更新无法自动识别。
-- 页面对话保存在内存中，刷新会清空；停止或失败的部分回答保留在界面，但不作为后续模型上下文。新对话只清空会话，不删除本地索引。
-- 追问同时检索当前问题和附带近期用户问题的查询，合并来源后按相似度取 Top-K；这是轻量启发式方法，后续可通过评测比较查询改写和混合检索。
-- 提示词要求资料不足时说明缺少依据，实际拒答效果尚需评测；相似度分数不是答案正确率。
-
-## 后续路线
-
-第一阶段：用自己的笔记验证十道题，检查检索、引用、库外问题与连续追问。
-
-一月：建立带预期来源的评测集，根据失败案例对比关键词/向量混合检索与重排；记录效果、延迟、模型配置，完善 Nginx 部署与复现说明。
+- 单用户本地应用；文档、数据库与密钥留在本机。`knowledge/`（包括子目录）、`data/` 和 `.env` 被 Git 忽略；公开示例单独放在 `examples/`。
+- 建立索引会向 Embedding API 发送文档文本；问答会向聊天 API 发送检索资料和近期会话。
+- 按标题、空行与 700 字符上限切块；向量检索为全量扫描和排序，适用于小型资料集。
+- 索引先完成全部向量化，再通过事务替换；失败保留旧索引。重跑会重新向量化全部片段。
+- 会话存在页面内存，刷新会清空。失败或停止的回答不参与后续上下文。
+- 引用是来源映射，相似度不是正确率；库外拒答、检索召回率与引用准确性仍需固定题集评测。

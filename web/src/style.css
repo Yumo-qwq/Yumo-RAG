@@ -80,7 +80,6 @@ button:hover:not(:disabled) {
   background: #e8ece3;
 }
 .app-header {
-  height: 78px;
   display: flex;
   align-items: center;
   gap: 38px;
@@ -124,10 +123,8 @@ button:hover:not(:disabled) {
 }
 .workspace {
   display: grid;
-  grid-template-columns: 230px minmax(350px, 1fr) 320px;
   max-width: 1800px;
   margin: auto;
-  min-height: calc(100dvh - 78px);
 }
 .panel-heading {
   display: flex;
@@ -204,21 +201,15 @@ button:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: calc(100dvh - 78px);
-}
-.chat-heading {
-  padding: 27px 30px 20px;
 }
 .conversation {
   overflow-y: auto;
   flex: 1;
-  padding: 20px 38px;
   scrollbar-color: #b6bdb1 transparent;
   scrollbar-width: thin;
 }
 .welcome {
   max-width: 570px;
-  margin: 6vh auto 40px;
 }
 .book-mark {
   color: var(--accent);
@@ -269,9 +260,6 @@ button:hover:not(:disabled) {
   color: var(--muted);
   line-height: 2.3;
 }
-.composer-area {
-  padding: 20px 30px 12px;
-}
 .composer {
   display: flex;
   align-items: flex-end;
@@ -279,7 +267,6 @@ button:hover:not(:disabled) {
   background: #f6f6f1;
   border: 1px solid #c8cec1;
   border-radius: 12px;
-  padding: 14px;
 }
 .composer:focus-within {
   outline: 2px solid var(--accent);
@@ -293,7 +280,6 @@ button:hover:not(:disabled) {
   outline: 0;
   background: transparent;
   line-height: 1.7;
-  font-size: 13px;
   color: inherit;
   caret-color: var(--accent);
 }
@@ -306,8 +292,6 @@ textarea::placeholder {
   border: 0;
   border-radius: 8px;
   padding: 7px;
-  height: 34px;
-  width: 34px;
 }
 .send svg {
   height: 20px;
@@ -321,7 +305,6 @@ textarea::placeholder {
   color: #697461;
 }
 .composer-hint {
-  font-size: 10px;
   color: var(--muted);
   text-align: center;
   margin: 10px 0 0;
@@ -372,26 +355,11 @@ textarea::placeholder {
 }
 .source-text {
   margin: 24px 0;
-  white-space: pre-wrap;
   font-size: 13px;
   line-height: 2;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   padding: 20px 0;
-}
-.exchange {
-  max-width: 700px;
-  margin: 15px auto 45px;
-}
-.question {
-  font-size: 17px;
-  margin: 0 0 24px;
-}
-.answer {
-  font-size: 14px;
-  line-height: 2;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .citation {
   display: inline;
@@ -405,8 +373,6 @@ textarea::placeholder {
 }
 .trace {
   border-top: 1px solid var(--line);
-  padding-top: 14px;
-  margin-top: 24px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -450,18 +416,12 @@ textarea::placeholder {
   border: 0;
 }
 @media (min-width: 1600px) {
-  .workspace {
-    grid-template-columns: 260px minmax(350px, 1fr) 360px;
-  }
   .conversation {
     padding-right: 60px;
     padding-left: 60px;
   }
 }
 @media (max-width: 1100px) {
-  .workspace {
-    grid-template-columns: 190px minmax(300px, 1fr);
-  }
   .evidence-panel {
     grid-column: 1/-1;
     border-left: 0;
@@ -477,15 +437,8 @@ textarea::placeholder {
   .evidence-empty svg {
     margin: 0;
   }
-  .chat-heading .small {
-    display: none;
-  }
 }
 @media (max-width: 640px) {
-  .app-header {
-    height: 65px;
-    padding: 0 18px;
-  }
   .brand {
     font-size: 20px;
   }
@@ -493,14 +446,11 @@ textarea::placeholder {
     display: none;
   }
   .workspace {
-    display: flex;
     flex-direction: column;
-    min-height: calc(100dvh - 65px);
   }
   .library-panel {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    padding: 15px 20px;
   }
   .library-panel > .small {
     margin: 4px 0 0;
@@ -515,29 +465,11 @@ textarea::placeholder {
     overflow: auto;
   }
   .document-list li {
-    min-width: 170px;
     border: 0;
     padding: 12px 0 0;
   }
-  .chat-panel {
-    height: auto;
-    min-height: 65dvh;
-  }
-  .chat-heading {
-    padding: 22px 20px 10px;
-  }
   .conversation {
-    padding: 15px 20px;
     overflow: visible;
-  }
-  .welcome {
-    margin: 20px auto;
-  }
-  .welcome h2 {
-    font-size: 24px;
-  }
-  .composer-area {
-    padding: 18px 20px;
   }
   .evidence-panel {
     padding: 22px 20px;
@@ -552,9 +484,6 @@ textarea::placeholder {
   }
   .evidence-empty .small {
     width: 100%;
-  }
-  .composer-hint {
-    font-size: 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

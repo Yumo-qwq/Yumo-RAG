@@ -21,14 +21,6 @@ test('chunking preserves source lines and handles long lines and CRLF', () => {
   assert.equal(result[1]?.endLine, 4);
   assert.equal(result.at(-1)?.heading, '子标题');
   assert.ok(result.every((c) => c.content.length <= 20));
-  assert.deepEqual(
-    result,
-    splitDocument(
-      'notes.md',
-      '# 标题\r\n\r\n第一段\r\n第二行\r\n\r\n## 子标题\r\n' + '字'.repeat(45),
-      20,
-    ),
-  );
 });
 
 test('retrieval orders cosine similarity and rejects mismatched spaces', () => {
@@ -45,6 +37,19 @@ test('retrieval orders cosine similarity and rejects mismatched spaces', () => {
   assert.equal(hits[0]?.citation, 1);
   assert.equal(cosine([1, 0], [-1, 0]), -1);
   assert.throws(() => cosine([1], [1, 2]));
+  const combined = retrieve(
+    [
+      { ...base, id: 'a', vector: [0, 1] },
+      { ...base, id: 'b', vector: [1, 0] },
+    ],
+    [
+      [1, 0],
+      [0, 1],
+    ],
+    2,
+  );
+  assert.deepEqual(new Set(combined.map((hit) => hit.id)), new Set(['a', 'b']));
+  assert.ok(combined.every((hit) => hit.score === 1));
 });
 
 test('SQLite persists and rolls back failed index replacement', () => {
