@@ -14,6 +14,11 @@ export interface DocumentInfo {
   source: string;
   chunks: number;
 }
+export interface LibraryInfo {
+  id: string;
+  documents: DocumentInfo[];
+  chunkCount: number;
+}
 export interface HistoryMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -35,6 +40,7 @@ export interface ChatResult {
 }
 export interface LibraryStatus {
   documents: DocumentInfo[];
+  libraries: LibraryInfo[];
   indexedAt: string | null;
   chunkCount: number;
   chatConfigured: boolean;

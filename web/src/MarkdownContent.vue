@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { copyText } from './clipboard';
 import { renderMarkdown } from './markdown';
 const props = withDefaults(defineProps<{ content: string; citations?: number[] }>(), {
   citations: () => [],
@@ -16,7 +17,7 @@ async function interact(event: MouseEvent) {
   }
   if (button.dataset.copyCode) {
     try {
-      await navigator.clipboard.writeText(
+      await copyText(
         button.closest('.code-block')?.querySelector('code')?.textContent ?? '',
       );
       notice.value = '代码已复制';

@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { Evidence, LibraryStatus } from '../../shared/types';
+import { copyText } from './clipboard';
+import DocumentReader from './DocumentReader.vue';
 import MarkdownContent from './MarkdownContent.vue';
 import { useChat, type Turn } from './useChat';
 
 const library = ref<LibraryStatus | null>(null);
+const selectedLibrary = ref<string | null>(null);
+const currentLibrary = computed(() => library.value?.libraries.find((item) => item.id === selectedLibrary.value));
+const libraryName = computed(() => currentLibrary.value?.id || '根目录');
+const reading = ref('');
+let readerTrigger: HTMLElement | null = null;
 const error = ref('');
 const question = ref('');
 const active = ref<Evidence | null>(null);
@@ -22,11 +29,11 @@ let citationTrigger: HTMLElement | null = null;
 const follow = ref(true);
 const copyNotice = ref('');
 const confirmClear = ref(false);
-const { turns, busy, latest, send, stop, clear } = useChat();
+const { turns, busy, latest, send, stop, clear } = useChat(selectedLibrary);
 const ready = computed(
   () =>
-    !!library.value?.chunkCount &&
-    library.value.chatConfigured &&
+    !!currentLibrary.value?.chunkCount &&
+    !!library.value?.chatConfigured &&
     library.value.embeddingConfigured &&
     library.value.indexCompatible,
 );
@@ -36,10 +43,25 @@ async function refresh() {
   try {
     const response = await fetch('/api/library');
     if (!response.ok) throw new Error();
-    library.value = await response.json();
+    const updated: LibraryStatus = await response.json();
+    library.value = updated;
+    if (!updated.libraries.some((item) => item.id === selectedLibrary.value))
+      selectedLibrary.value = updated.libraries[0]?.id ?? null;
+    if (reading.value && !updated.documents.some((doc) => doc.source === reading.value))
+      reading.value = '';
   } catch {
-    error.value = '后端连接失败，请确认 npm run dev 已启动，然后刷新资料。';
+    error.value = '暂时无法连接知识库服务，请稍后刷新资料。';
   }
+}
+function openDocument(source: string, event: MouseEvent) {
+  readerTrigger = event.currentTarget as HTMLElement;
+  reading.value = source;
+}
+async function closeDocument() {
+  reading.value = '';
+  await nextTick();
+  readerTrigger?.focus();
+  if (follow.value) void toBottom();
 }
 async function ask(text = question.value) {
   if (!text.trim() || busy.value || !ready.value) return;
@@ -136,7 +158,7 @@ function retry() {
 }
 async function copyAnswer(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     copyNotice.value = '回答已复制';
   } catch {
     copyNotice.value = '复制失败，请手动选择文本复制';
@@ -162,6 +184,13 @@ watch(
     if (follow.value) void toBottom();
   },
 );
+watch(selectedLibrary, () => {
+  reading.value = '';
+  active.value = latest.value?.result.evidence[0] ?? null;
+  evidenceOpen.value = false;
+  confirmClear.value = false;
+  void toBottom();
+});
 watch(
   () => latest.value?.result.evidence,
   (evidence) => {
@@ -194,26 +223,44 @@ onUnmounted(() => {
     <main class="workspace">
       <aside class="library-panel" aria-labelledby="library-title" :inert="narrow && evidenceOpen">
         <div class="panel-heading">
-          <h2 id="library-title">资料</h2>
-          <button class="text-button" @click="refresh">刷新</button>
+          <h2 id="library-title">知识库</h2>
+          <button class="text-button" :disabled="busy" @click="refresh">刷新</button>
         </div>
+        <select
+          v-if="library?.libraries.length"
+          v-model="selectedLibrary"
+          class="library-select"
+          :disabled="busy"
+          aria-label="切换知识库"
+        >
+          <option v-for="item in library.libraries" :key="item.id" :value="item.id">
+            {{ item.id || '根目录' }}
+          </option>
+        </select>
         <p class="muted small">
-          {{ library?.documents.length ?? 0 }} 份资料 · {{ library?.chunkCount ?? 0 }} 个片段
+          {{ currentLibrary?.documents.length ?? 0 }} 份资料 · {{ currentLibrary?.chunkCount ?? 0 }} 个片段
         </p>
-        <ul v-if="library?.documents.length" class="document-list">
-          <li v-for="doc in library.documents" :key="doc.source">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"
-                stroke="currentColor"
-                stroke-width="1.4"
-              />
-            </svg>
-            <div>
-              <span class="document-name">{{ doc.source }}</span><span class="muted small"
-                >{{ doc.chunks }} 个片段</span
-              >
-            </div>
+        <ul v-if="currentLibrary?.documents.length" class="document-list">
+          <li v-for="doc in currentLibrary.documents" :key="doc.source">
+            <button
+              class="document-button"
+              type="button"
+              :aria-label="`阅读 ${doc.source}`"
+              :aria-current="reading === doc.source ? 'true' : undefined"
+              @click="openDocument(doc.source, $event)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                />
+              </svg>
+              <span class="document-label">
+                <span class="document-name">{{ currentLibrary.id ? doc.source.slice(currentLibrary.id.length + 1) : doc.source }}</span>
+                <span class="muted small">{{ doc.chunks }} 个片段</span>
+              </span>
+            </button>
           </li>
         </ul>
         <div v-else class="library-empty">
@@ -230,12 +277,20 @@ onUnmounted(() => {
         </div>
       </aside>
 
-      <section class="chat-panel" aria-labelledby="chat-title" :inert="narrow && evidenceOpen">
+      <DocumentReader v-if="reading" :key="reading" :source="reading" @close="closeDocument" />
+      <section
+        v-show="!reading"
+        class="chat-panel"
+        aria-labelledby="chat-title"
+        :inert="narrow && evidenceOpen"
+      >
         <div class="panel-heading chat-heading">
           <div>
             <h1 id="chat-title">与笔记对话</h1>
             <span class="muted small">{{
-              turns.length ? `${turns.length} 轮对话 · 引用可回到原文` : '基于本地资料的问答'
+              currentLibrary
+                ? `${libraryName}${turns.length ? ` · ${turns.length} 轮对话` : ''}`
+                : '基于本地资料的问答'
             }}</span>
           </div>
           <div class="chat-header-actions">

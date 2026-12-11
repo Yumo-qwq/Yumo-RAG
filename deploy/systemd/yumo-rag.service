@@ -1,0 +1,28 @@
+[Unit]
+Description=Yumo-RAG HTTP service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=yumo-rag
+Group=yumo-rag
+WorkingDirectory=/opt/yumo-rag
+Environment=NODE_ENV=production
+Environment=PORT=3100
+Environment=DATA_DIR=/var/lib/yumo-rag
+Environment=KNOWLEDGE_DIR=/var/lib/yumo-rag/knowledge
+EnvironmentFile=/etc/yumo-rag.env
+ExecStart=/usr/bin/env node /opt/yumo-rag/dist/server/index.js
+Restart=on-failure
+RestartSec=3s
+StateDirectory=yumo-rag
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

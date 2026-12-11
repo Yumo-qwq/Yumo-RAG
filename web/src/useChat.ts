@@ -1,22 +1,29 @@
-import { computed, ref } from 'vue';
+import { computed, reactive, ref, type Ref } from 'vue';
 import type { ChatResult, ChatSources, HistoryMessage } from '../../shared/types';
 import { readEvents } from './stream';
 
 export interface Turn {
-  id: string;
+  id: number;
   question: string;
   result: ChatResult;
   state: 'retrieving' | 'generating' | 'done' | 'cancelled' | 'error';
   error?: string;
 }
-export function useChat() {
-  const turns = ref<Turn[]>([]);
+export function useChat(selectedLibrary: Ref<string | null>) {
+  const conversations = reactive(new Map<string, Turn[]>());
+  const turns = computed(() =>
+    selectedLibrary.value === null ? [] : (conversations.get(selectedLibrary.value) ?? []),
+  );
   const busy = ref(false);
+  let nextTurnId = 0;
   let controller: AbortController | null = null;
   const latest = computed(() => turns.value.at(-1));
   async function send(question: string, retry = false) {
-    if (busy.value || !question.trim()) return;
-    const previous = retry ? turns.value.slice(0, -1) : turns.value;
+    const libraryId = selectedLibrary.value;
+    if (libraryId === null || busy.value || !question.trim()) return;
+    if (!conversations.has(libraryId)) conversations.set(libraryId, []);
+    const conversation = conversations.get(libraryId)!;
+    const previous = retry ? conversation.slice(0, -1) : conversation;
     const history: HistoryMessage[] = previous
       .filter((t) => t.state === 'done')
       .slice(-4)
@@ -25,7 +32,7 @@ export function useChat() {
         { role: 'assistant', content: t.result.answer.slice(0, 3000) },
       ]);
     const turn: Turn = {
-      id: crypto.randomUUID(),
+      id: ++nextTurnId,
       question: question.trim(),
       state: 'retrieving',
       result: {
@@ -34,10 +41,10 @@ export function useChat() {
         trace: { retrievalMs: 0, totalMs: 0, candidates: 0, embeddingModel: '', chatModel: '' },
       },
     };
-    if (retry) turns.value.pop();
-    turns.value.push(turn);
+    if (retry) conversation.pop();
+    conversation.push(turn);
     // Mutate the Vue proxy, so each arriving token renders immediately.
-    const current = turns.value.at(-1)!;
+    const current = conversation.at(-1)!;
     busy.value = true;
     controller = new AbortController();
     let finished = false;
@@ -45,7 +52,7 @@ export function useChat() {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ question: current.question, history }),
+        body: JSON.stringify({ question: current.question, history, libraryId }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -86,7 +93,7 @@ export function useChat() {
     send,
     stop: () => controller?.abort(),
     clear: () => {
-      if (!busy.value) turns.value = [];
+      if (!busy.value && selectedLibrary.value !== null) conversations.delete(selectedLibrary.value);
     },
   };
 }

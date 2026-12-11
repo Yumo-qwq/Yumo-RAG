@@ -25,6 +25,8 @@ export async function ingest() {
       ...splitDocument(
         path.relative(config.knowledgeDir, file).split(path.sep).join('/'),
         await readFile(file, 'utf8'),
+        1200,
+        true,
       ),
     );
   if (!chunks.length) throw new Error('资料内容为空；保留现有索引');

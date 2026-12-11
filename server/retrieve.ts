@@ -16,18 +16,21 @@ export function cosine(a: number[], b: number[]): number {
   return na && nb ? Math.max(-1, Math.min(1, dot / Math.sqrt(na * nb))) : 0;
 }
 export function retrieve(
-  chunks: StoredChunk[],
+  chunks: Iterable<StoredChunk>,
   queries: number[] | number[][],
   k: number,
 ): Evidence[] {
   const vectors: number[][] = Array.isArray(queries[0])
     ? (queries as number[][])
     : [queries as number[]];
-  return chunks
-    .map(({ vector, ...chunk }) => ({
+  const candidates = [];
+  for (const { vector, ...chunk } of chunks) {
+    candidates.push({
       ...chunk,
       score: Math.max(...vectors.map((query) => cosine(query, vector))),
-    }))
+    });
+  }
+  return candidates
     .sort((a, b) => b.score - a.score)
     .slice(0, k)
     .map((chunk, i) => ({ ...chunk, citation: i + 1 }));

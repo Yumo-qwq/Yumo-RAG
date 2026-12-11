@@ -2,8 +2,9 @@ import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import taskLists from 'markdown-it-task-lists';
+import { math } from './math';
 
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true }).use(taskLists);
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true }).use(taskLists).use(math);
 const escape = md.utils.escapeHtml;
 md.renderer.rules.fence = (tokens, index) => {
   const token = tokens[index]!;
@@ -58,7 +59,7 @@ md.renderer.renderInline = (tokens, options, env) => {
 };
 export function renderMarkdown(content: string, citations: number[] = []) {
   return DOMPurify.sanitize(md.render(content, { citations: new Set(citations) }), {
-    USE_PROFILES: { html: true },
+    USE_PROFILES: { html: true, mathMl: true, svg: true },
     FORBID_TAGS: ['style', 'iframe'],
     ADD_ATTR: ['target', 'rel', 'data-citation', 'data-copy-code'],
   });
